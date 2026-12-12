@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#05040c;overflow:hidden}canvas{display:block}</style>
+</head><body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script src="sim_data.js"></script>
+<script>
+// "Every bounce plays the next note" — 2D neon render. window.render(t) deterministik.
+const S = window.SIM, cv = document.getElementById('c'), g = cv.getContext('2d');
+const { cx, cy, R, N, fps } = S, F = S.frames, EV = S.events;
+const END = S.end, DUR = F.length / fps;
+const FONT = '"Inter Display", "Inter", sans-serif';
+const hue = i => (i * 360 / N * 1.0 + 190) % 360;
+const col = (h, l = 60, a = 1) => `hsla(${h},100%,${l}%,${a})`;
+const NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const noteName = m => NAMES[m % 12] + (Math.floor(m / 12) - 1);
+
+// sabit yıldızlar
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const STARS = Array.from({ length: 140 }, () => [rnd() * 1080, rnd() * 1920, rnd() * 1.6 + .3, rnd() * 6.28]);
+
+function frameAt(t) { if (t > END) t = END; return F[Math.max(0, Math.min(F.length - 1, Math.round(t * fps)))]; }
+function hitsBefore(t) { let n = 0; while (n < EV.length && EV[n].t <= t) n++; return n; }
+const ease = k => 1 - Math.pow(1 - Math.max(0, Math.min(1, k)), 3);
+
+function text(s, x, y, size, color, weight = 800, glow = 0, align = 'center') {
+  g.font = `${weight} ${size}px ${FONT}`; g.textAlign = align; g.textBaseline = 'middle';
+  if (glow) { g.shadowColor = color; g.shadowBlur = glow; }
+  g.fillStyle = color; g.fillText(s, x, y); g.shadowBlur = 0;
+}
+
+window.render = function (t) {
+  const fr = frameAt(t), [bx, by, br] = fr, n = hitsBefore(t);
+  const done = t >= END, td = t - END;
+  const last = n ? EV[n - 1] : null, since = last ? t - last.t : 9;
+  // arka plan
+  g.globalCompositeOperation = 'source-over';
+  const bg = g.createRadialGradient(cx, cy, 50, cx, cy, 1200);
+  bg.addColorStop(0, '#120c2a'); bg.addColorStop(1, '#03020a');
+  g.fillStyle = bg; g.fillRect(0, 0, 1080, 1920);
+  for (const [x, y, r, p] of STARS) { g.fillStyle = `rgba(255,255,255,${.25 + .25 * Math.sin(t * 2 + p)})`; g.beginPath(); g.arc(x, y, r, 0, 6.29); g.fill(); }
+
+  // ekran sarsıntısı (son patlama)
+  g.save();
+  if (done && td < .5) { const k = (1 - td / .5) * 14; g.translate(Math.sin(t * 90) * k, Math.cos(t * 77) * k); }
+
+  g.globalCompositeOperation = 'lighter';
+  // ip sanatı: her çarpma noktasından topa çizgi
+  g.lineWidth = 2;
+  for (let i = 0; i < n; i++) {
+    const e = EV[i];
+    g.strokeStyle = col(hue(i), 60, done ? Math.max(0, .35 - td * .2) : .32);
+    g.beginPath(); g.moveTo(e.x, e.y); g.lineTo(bx, by); g.stroke();
+  }
+  // kap çemberi: çalınan notalar kadar gökkuşağı yayı (ilerleme), kalan kısım sönük
+  g.lineWidth = 10; g.lineCap = 'round';
+  g.strokeStyle = 'rgba(255,255,255,.10)'; g.beginPath(); g.arc(cx, cy, R + 8, 0, 6.2832); g.stroke();
+  const segs = n;
+  for (let i = 0; i < segs; i++) {
+    const a0 = -Math.PI / 2 + i / N * 6.2832, a1 = -Math.PI / 2 + (i + 1) / N * 6.2832;
+    g.strokeStyle = col(hue(i), 60, .95); g.shadowColor = col(hue(i)); g.shadowBlur = 18;
+    g.beginPath(); g.arc(cx, cy, R + 8, a0, a1 + .004); g.stroke();
+  }
+  g.shadowBlur = 0;
+  // çarpma noktaları
+  for (let i = 0; i < n; i++) {
+    const e = EV[i], age = t - e.t, k = Math.max(0, 1 - age / .5);
+    g.fillStyle = col(hue(i), 70, .9); g.beginPath(); g.arc(e.x, e.y, 5 + 10 * k, 0, 6.29); g.fill();
+    if (age < .6) { // dalga halkası
+      g.strokeStyle = col(hue(i), 70, (1 - age / .6) * .9); g.lineWidth = 6 * (1 - age / .6) + 1;
+      g.beginPath(); g.arc(e.x, e.y, 10 + age * 260, 0, 6.29); g.stroke();
+    }
+  }
+  // iz
+  const trail = done ? 0 : 14;
+  for (let k = trail; k >= 1; k--) {
+    const f = frameAt(t - k / fps);
+    g.fillStyle = col(hue(Math.max(0, f[3] - 1)), 55, .05 * (1 - k / trail));
+    g.beginPath(); g.arc(f[0], f[1], f[2], 0, 6.29); g.fill();
+  }
+  g.globalCompositeOperation = 'source-over';
+
+  // top
+  const h = hue(Math.max(0, n - 1)), pulse = Math.max(0, 1 - since / .18);
+  if (!done || td < .12) {
+    const rr = br * (1 + .06 * pulse);
+    const bg2 = g.createRadialGradient(bx - rr * .35, by - rr * .35, rr * .1, bx, by, rr);
+    bg2.addColorStop(0, col(h, 92)); bg2.addColorStop(.55, col(h, 62)); bg2.addColorStop(1, col(h, 38));
+    g.shadowColor = col(h, 60); g.shadowBlur = 40 + 50 * pulse;
+    g.fillStyle = bg2; g.beginPath(); g.arc(bx, by, rr, 0, 6.29); g.fill(); g.shadowBlur = 0;
+    // topun içindeki nota adı
+    if (last && br > 38) text(noteName(last.note), bx, by + 2, Math.min(150, br * .55), `rgba(255,255,255,${.55 + .45 * pulse})`, 900);
+  }
+  // final patlaması: parçacıklar
+  if (done) {
+    seed = 99;
+    for (let i = 0; i < 160; i++) {
+      const a = rnd() * 6.2832, sp = 300 + rnd() * 1100, life = 1.6 + rnd() * 1.4, k = td / life;
+      if (k >= 1) continue;
+      const d = sp * td * (1 - k * .45), px = bx + Math.cos(a) * d, py = by + Math.sin(a) * d + 300 * td * td;
+      g.fillStyle = col(hue(i % N), 65, 1 - k); g.shadowColor = col(hue(i % N)); g.shadowBlur = 20;
+      g.beginPath(); g.arc(px, py, 4 + rnd() * 10 * (1 - k), 0, 6.29); g.fill();
+    }
+    g.shadowBlur = 0;
+    if (td < .35) { g.fillStyle = `rgba(255,250,235,${(1 - td / .35) * .6})`; g.fillRect(-50, -50, 1180, 2020); }
+  }
+  g.restore();
+
+  // ÜST: kanca metni
+  const pop = ease(t / .35);
+  g.save(); g.translate(540, 230); g.scale(.6 + .4 * pop, .6 + .4 * pop);
+  text('EVERY BOUNCE PLAYS', 0, -62, 78, '#ffffff', 900, 22);
+  text('THE NEXT NOTE', 0, 22, 78, '#ffffff', 900, 22);
+  g.restore();
+  const q = done ? 'IT FINISHED THE SONG!' : 'Can it finish the song?';
+  const qa = ease((t - .45) / .3);
+  if (qa > 0) text(q, 540, 355, done ? 64 : 58, done ? '#ffe45c' : col((t * 60) % 360, 72), 800, done ? 30 : 14);
+
+  // ALT: ilerleme çubuğu
+  const pct = Math.round(n / N * 100);
+  const X0 = 140, X1 = 940, Y = 1490, BH = 46;
+  g.fillStyle = 'rgba(255,255,255,.10)'; roundRect(X0, Y, X1 - X0, BH, 23); g.fill();
+  const w = (X1 - X0) * n / N;
+  if (w > 0) {
+    const lg = g.createLinearGradient(X0, 0, X1, 0);
+    for (let i = 0; i <= 6; i++) lg.addColorStop(i / 6, col(hue(i / 6 * N)));
+    g.fillStyle = lg; g.shadowColor = col(h); g.shadowBlur = 25; roundRect(X0, Y, Math.max(BH, w), BH, 23); g.fill(); g.shadowBlur = 0;
+  }
+  const big = done ? 1 + .25 * Math.max(0, 1 - td / .4) : 1 + .08 * pulse;
+  g.save(); g.translate(540, 1600); g.scale(big, big);
+  text(`SONG: ${pct}%`, 0, 0, 76, done ? '#ffe45c' : '#ffffff', 900, done ? 36 : 14);
+  g.restore();
+  text(`${n} / ${N} notes`, 540, 1450, 34, 'rgba(255,255,255,.55)', 600);
+  // son saniyelerde "WAIT FOR IT"
+  if (!done && n >= N - 12) text('WAIT FOR IT…', 540, 440, 44, `rgba(255,255,255,${.5 + .5 * Math.sin(t * 12)})`, 800);
+};
+function roundRect(x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+document.fonts.load(`900 80px "Inter Display"`).then(() => { window.render(0); window.ready = true; });
+</script>
+</body></html>
