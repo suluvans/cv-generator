@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html, body { margin: 0; overflow: hidden; background: #000; } canvas { display: block; }</style>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/jsm/" } }</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { makeLumi, spaceBackground } from './lumi.js';
+
+const q = new URLSearchParams(location.search);
+const W = +(q.get('w') || 1080), H = +(q.get('h') || 1350), view = q.get('view') || 'close';
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); document.body.appendChild(renderer.domElement);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+scene.background = spaceBackground(W, H);
+const env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(renderer), .04).texture;
+
+const key = new THREE.DirectionalLight(0xfff0f6, 1.5); key.position.set(3, 6, 6); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048); key.shadow.normalBias = .03; Object.assign(key.shadow.camera, { left: -4, right: 4, top: 5, bottom: -2 }); scene.add(key);
+const rim1 = new THREE.DirectionalLight(0x8fb8ff, 1.8); rim1.position.set(-4, 3, -4); scene.add(rim1);
+const rim2 = new THREE.DirectionalLight(0xff9ee6, 1.1); rim2.position.set(4, 2, -3); scene.add(rim2);
+scene.add(new THREE.HemisphereLight(0xcdb8ff, 0x2a1850, .5));
+const fill = new THREE.DirectionalLight(0xe8dcff, .8); fill.position.set(-2, 1, 6); scene.add(fill);
+
+const C = makeLumi(scene);
+C.root.traverse(o => { if (o.material && (o.material.metalness > .5 || o.material.iridescence || o.material.clearcoat)) { o.material.envMap = env; o.material.envMapIntensity = .5; } });
+C.root.rotation.y = +(q.get('ry') ?? -.3);
+C.head.rotation.set(-.08, .1, .1);
+// el yanağında poz (referanstaki gibi)
+C.arms[1].rotation.set(-.4, 0, 2.2); C.arms[1].children.forEach(m => {});
+C.arms[0].rotation.z = -.15;
+
+const cam = new THREE.PerspectiveCamera(view === 'close' ? 30 : 32, W / H, .1, 100);
+if (view === 'close') { cam.position.set(.6, 2.3, 6.2); cam.lookAt(0, 1.85, 0); }
+else { cam.position.set(.5, 1.9, 10); cam.lookAt(0, 1.55, 0); }
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, cam));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), .45, .45, .92));
+composer.addPass(new OutputPass());
+composer.render();
+window.ready = true;
+</script></body></html>
