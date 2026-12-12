@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 800px; height: 1000px; overflow: hidden; font-family: "DejaVu Sans", sans-serif; }
+  body { background: radial-gradient(ellipse at 50% 40%, #ffffff 0%, #e6ecf7 60%, #c9d3e8 100%); }
+  canvas { position: absolute; inset: 0; }
+  #name { position: absolute; bottom: 60px; width: 100%; text-align: center; font-size: 64px; font-weight: 900; color: #2a2550; }
+  #sub { position: absolute; bottom: 30px; width: 100%; text-align: center; font-size: 26px; color: #6a6890; }
+</style></head>
+<body><canvas id="gl"></canvas><div id="name"></div><div id="sub"></div>
+<script src="vendor/three.min.js"></script><script src="lib.js"></script>
+<script>
+const q = new URLSearchParams(location.search), v = +(q.get('v') || 1), ry = +(q.get('ry') ?? -.35);
+const NAMES = { 1: ['1 · ZİBO', 'nane yeşili fasulye, tek anten'], 2: ['2 · OKO', 'tek dev göz, iki anten'], 3: ['3 · BİP', 'cam kasklı mini astronot'] };
+document.getElementById('name').textContent = NAMES[v][0]; document.getElementById('sub').textContent = NAMES[v][1];
+if (q.get('nolabel')) { document.getElementById('name').remove(); document.getElementById('sub').remove(); }
+const L = STUDIO, W = 800, H = 1000;
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('gl'), antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H, false); renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene(); L.lights(scene);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(2, 64), new THREE.ShadowMaterial({ opacity: .18 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const A = L.makeAlien(v, scene);
+A.root.rotation.y = ry;
+A.arms[1].rotation.z = 2.3; A.arms[0].rotation.z = -.2;   // el sallama pozu
+const cam = new THREE.PerspectiveCamera(32, W / H, .1, 100); cam.position.set(0, 1.5, 7.2); cam.lookAt(0, 1.05, 0);
+renderer.render(scene, cam); window.ready = true;
+</script></body></html>
