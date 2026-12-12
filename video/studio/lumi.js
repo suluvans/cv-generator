@@ -53,21 +53,23 @@ function logoTex(kind) { const [c, x] = canvas(256, 256); x.fillStyle = '#2a1050
   return ctex(c); }
 
 // --- tüylü kabuk (shell fur) ---
+let FUR_GROUPS = [];
 function furry(geo, parent, p, s, r, base, tip, shells = 14, len = .07, rough = .9) {
   const g = grp(parent, p); g.scale.set(...s); g.rotation.set(...r);
   const baseMat = new THREE.MeshPhysicalMaterial({ color: base, roughness: rough, sheen: .5, sheenColor: new THREE.Color(tip), sheenRoughness: .5 });
   add(geo, baseMat, g);
   const nt = noiseTex(), cb = new THREE.Color(base), ct = new THREE.Color(tip);
+  g.userData.shells = []; g.userData.len = len; FUR_GROUPS.push(g);
   for (let i = 1; i <= shells; i++) {
     const k = i / shells;
     const m = new THREE.MeshStandardMaterial({ color: cb.clone().lerp(ct, k * .35), roughness: 1, alphaMap: nt, alphaTest: .45 + k * .5, transparent: false });
-    const sh = new THREE.Mesh(geo, m); sh.scale.setScalar(1 + k * len); sh.castShadow = false; sh.receiveShadow = true; g.add(sh);
+    const sh = new THREE.Mesh(geo, m); sh.scale.setScalar(1 + k * len); sh.castShadow = false; sh.receiveShadow = true; g.add(sh); g.userData.shells.push([sh, k]);
   }
   return g;
 }
 
 export function makeLumi(scene) {
-  const C = {};
+  const C = {}; FUR_GROUPS = [];
   C.root = grp(scene); C.body = grp(C.root);
   const FUR = 0x9d7fe0, FUR_TIP = 0xcfbcff, PINK = 0xffa8d8;
   const lilacSkin = new THREE.MeshPhysicalMaterial({ color: 0xc9b6ff, roughness: .75, sheen: 1, sheenColor: new THREE.Color(0xfff0ff) });
@@ -113,17 +115,23 @@ export function makeLumi(scene) {
   // yanaklar / burun bölgesi
   furry(S(.5, 48, 32), H, [0, -.38, .7], [1.25, .75, .55], [0, 0, 0], 0xd2c2ff, 0xf7f0ff, 8, .07);
   add(S(.07, 24, 16), new THREE.MeshPhysicalMaterial({ color: 0xf7a6d4, roughness: .35, clearcoat: 1 }), H, [0, -.24, 1.05], [1.3, .8, .9]);
-  C.mouth = add(new THREE.TorusGeometry(.1, .016, 8, 24, Math.PI * .8), new THREE.MeshStandardMaterial({ color: 0x5a2a6a }), H, [0, -.4, 1.02], [1, .6, 1], [0, 0, Math.PI * 1.1]);
+  C.smile = add(new THREE.TorusGeometry(.1, .016, 8, 24, Math.PI * .8), new THREE.MeshStandardMaterial({ color: 0x5a2a6a }), H, [0, -.4, 1.02], [1, .6, 1], [0, 0, Math.PI * 1.1]);
+  C.mouthO = add(S(.15, 32, 24), new THREE.MeshStandardMaterial({ color: 0x3a1238, roughness: .6 }), H, [0, -.45, 1.06], [1, 1, .4]);
+  add(S(.08, 24, 16), new THREE.MeshStandardMaterial({ color: 0xff7fb0 }), C.mouthO, [0, -.07, .1], [1.2, .6, .5]);
+  C.mouthO.scale.setScalar(.001);
   const glit = glitterTex();
   [-1, 1].forEach(s => add(S(.2, 32, 24), new THREE.MeshPhysicalMaterial({ color: PINK, transparent: true, opacity: .75, roughness: .4, emissive: 0xff9ad8, emissiveMap: glit, emissiveIntensity: 1.4 }), H, [s * .66, -.32, .8], [1.2, .7, .4], [0, s * .6, 0]));
   // gözler
   const et = eyeTex();
   C.eyes = [-1, 1].map(s => { const e = grp(H, [s * .4, -.02, .8]); e.rotation.set(0, s * .3, 0);
-    const ball = add(S(.38, 64, 48), new THREE.MeshPhysicalMaterial({ map: et, roughness: .05, clearcoat: 1, clearcoatRoughness: 0 }), e, [0, 0, 0], [1, 1.12, .75]);
+    const ball = e.userData.ball = add(S(.38, 64, 48), new THREE.MeshPhysicalMaterial({ map: et, roughness: .05, clearcoat: 1, clearcoatRoughness: 0 }), e, [0, 0, 0], [1, 1.12, .75]);
     const hl = new THREE.MeshBasicMaterial({ color: 0xffffff });
     add(S(.075, 16, 12), hl, e, [.1, .15, .29], [1, 1.2, .5]); add(S(.035, 12, 8), hl, e, [-.11, -.12, .29]);
     add(new THREE.TorusGeometry(.38, .03, 8, 48, Math.PI * .85), new THREE.MeshStandardMaterial({ color: 0x241033 }), e, [0, .03, .08], [1, 1.12, .75], [0, 0, Math.PI * .08]);
-    const lid = add(S(.395, 48, 32), new THREE.MeshPhysicalMaterial({ color: FUR, roughness: .8, sheen: 1 }), e, [0, 0, 0], [1, 1.12, .72]); lid.visible = false; e.userData.lid = lid;
+    const lidP = grp(e); lidP.scale.set(1, 1.12, .78);
+    const lid = add(new THREE.SphereGeometry(.4, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshPhysicalMaterial({ color: 0xa98ae6, roughness: .8, sheen: 1, sheenColor: new THREE.Color(FUR_TIP), side: THREE.DoubleSide }), lidP);
+    add(new THREE.TorusGeometry(.4, .03, 8, 48, Math.PI), new THREE.MeshStandardMaterial({ color: 0x241033 }), lid, [0, 0, 0], [1, 1, 1], [Math.PI / 2, 0, 0]);
+    e.userData.lid = lidP;
     return e; });
   // kulaklar (büyük, yana doğru)
   C.ears = [-1, 1].map(s => { const ear = grp(H, [s * .95, .05, -.15]); ear.scale.setScalar(.85); ear.rotation.set(0, s * .4, -s * (Math.PI / 2 + .3));
@@ -135,7 +143,7 @@ export function makeLumi(scene) {
   C.antennae = [-1, 1].map(s => { const a = grp(H, [s * .32, .85, -.05]);
     const curve = new THREE.CatmullRomCurve3([[0, 0, 0], [s * .1, .45, -.05], [s * .3, .85, 0], [s * .55, 1.05, .2], [s * .66, .9, .42], [s * .5, .78, .5]].map(v => new THREE.Vector3(...v)));
     add(new THREE.TubeGeometry(curve, 64, .055, 16), antMat, a);
-    add(S(.2, 48, 32), glow(0xc59cff, .8), a, [s * .44, .82, .56]);
+    a.userData.bulb = add(S(.2, 48, 32), glow(0xc59cff, .8), a, [s * .44, .82, .56]);
     add(S(.06, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffffff }), a, [s * .44 + .06, .92, .72]);
     return a; });
   // gözlük (alında) + kayış
@@ -147,7 +155,15 @@ export function makeLumi(scene) {
     add(new THREE.CircleGeometry(.25, 48), new THREE.MeshPhysicalMaterial({ map: lt, emissive: 0xffffff, emissiveMap: lt, emissiveIntensity: .9, roughness: .05, clearcoat: 1 }), l, [0, 0, .06]); });
   add(new THREE.BoxGeometry(.18, .07, .1), metal, gog, [0, .02, .22]);
 
-  C.blink = k => C.eyes.forEach(e => e.userData.lid.visible = k < .5);
+  C.fur = FUR_GROUPS;
+  // ---- kontroller ----
+  C.lids = k => C.eyes.forEach(e => e.userData.lid.rotation.x = -Math.PI / 2 - .25 + k * (Math.PI + .25));   // 0 açık, 1 kapalı
+  C.look = (x, y) => C.eyes.forEach(e => e.userData.ball.rotation.set(-y * .45, x * .55, 0));
+  C.eyeScale = k => C.eyes.forEach(e => e.scale.setScalar(k));
+  C.mouth = (o, smile = 1) => { C.mouthO.scale.set(Math.max(.001, o), Math.max(.001, o * 1.2), .4 * Math.max(.001, o)); C.smile.visible = o < .25 && smile > 0; };
+  C.glow = k => C.antennae.forEach(a => a.userData.bulb.material.emissiveIntensity = k);
+  C.puff = k => C.fur.forEach(g => g.userData.shells.forEach(([m, kk]) => m.scale.setScalar(1 + kk * (g.userData.len + k * .55))));
+  C.lids(0); C.look(0, 0);
   return C;
 }
 
@@ -166,3 +182,5 @@ export function spaceBackground(w, h) {
   x.shadowColor = '#6aa8ff'; x.shadowBlur = 80; x.fillStyle = pg; x.beginPath(); x.arc(px, py, pr, 0, 6.28); x.fill();
   const t = ctex(c); return t;
 }
+
+export const makeOko = makeLumi;

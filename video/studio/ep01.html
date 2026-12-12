@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 1080px; height: 1920px; overflow: hidden; background: #000; font-family: "DejaVu Sans", "Noto Color Emoji", sans-serif; }
+  canvas { position: absolute; inset: 0; }
+  #cap { position: absolute; left: 60px; right: 60px; top: 300px; text-align: center; color: #fff; font-weight: 900; line-height: 1.08;
+    -webkit-text-stroke: 14px #000; paint-order: stroke fill; text-shadow: 0 10px 0 rgba(0,0,0,.35); will-change: transform; }
+  #cap .y { color: #ffe14a; } #cap .p { color: #d6a8ff; } #cap .r { color: #ff6b6b; }
+  #flash { position: absolute; inset: 0; background: #fff; opacity: 0; }
+  #bars { position: absolute; inset: 0; pointer-events: none; }
+</style>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/jsm/" } }</script>
+</head><body>
+<div id="cap"></div><div id="flash"></div>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { makeOko } from './lumi.js';
+import { makeKitchen, makeCup, setDisplay } from './kitchen.js';
+
+const W = 1080, H = 1920, DUR = 21.5;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); document.body.prepend(renderer.domElement);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0xe9f6ef);
+const env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(renderer), .04).texture;
+
+// ---------- ışıklar ----------
+scene.add(new THREE.HemisphereLight(0xfff6ea, 0xd8b9a0, .9));
+const key = new THREE.DirectionalLight(0xfff1dc, 2.0); key.position.set(-4, 7, 7); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048); key.shadow.normalBias = .03; Object.assign(key.shadow.camera, { left: -5, right: 5, top: 6, bottom: -3, near: 1, far: 30 }); scene.add(key);
+const rim = new THREE.DirectionalLight(0xc9b8ff, 1.2); rim.position.set(4, 4, -4); scene.add(rim);
+const fill = new THREE.DirectionalLight(0xffffff, .5); fill.position.set(2, 1, 8); scene.add(fill);
+const zapLight = new THREE.PointLight(0xb38bff, 0, 8); scene.add(zapLight);
+
+const K = makeKitchen(scene);
+const C = makeOko(scene);
+[...K.metals].forEach(m => { m.envMap = env; m.envMapIntensity = .9; });
+C.root.traverse(o => { if (o.material && (o.material.metalness > .5 || o.material.iridescence || o.material.clearcoat)) { o.material.envMap = env; o.material.envMapIntensity = .5; } });
+const OS = .5;  // Oko ölçeği
+
+// el fincanı + köpük şapka
+const handCup = makeCup(true); handCup.scale.setScalar(2); handCup.position.set(.05, -.85, .12); C.arms[1].add(handCup);
+const sipCup = makeCup(true); sipCup.scale.setScalar(1.6); sipCup.position.set(.1, -.62, 1.25); sipCup.rotation.set(.5, 0, -.3); sipCup.visible = false;
+const foamMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: .35, emissive: 0xfff6ea, emissiveIntensity: .28, clearcoat: .4 });
+const hat = new THREE.Group(); C.head.add(hat); C.head.add(sipCup);
+[[0, .95, .1, .32], [.25, .9, .2, .22], [-.22, .92, .15, .24], [.05, 1.18, .1, .2], [.1, 1.32, .12, .12]].forEach(([x, y, z, r]) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), foamMat); m.position.set(x, y, z); hat.add(m); });
+
+// ---------- deterministik rastgele ----------
+const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+let sd = 99; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+
+// ---------- parçacıklar ----------
+function softTex(inner = 'rgba(255,255,255,1)', outer = 'rgba(255,255,255,0)') { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+  const g = x.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, inner); g.addColorStop(.5, inner.replace(/[\d.]+\)$/, '.6)')); g.addColorStop(1, outer); x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
+const steamTex = softTex('rgba(255,255,255,1)');
+const steam = Array.from({ length: 70 }, (_, i) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: steamTex, transparent: true, depthWrite: false, opacity: 0 }));
+  s.userData = { a: rnd(), b: rnd(), c: rnd(), d: rnd() }; scene.add(s); return s; });
+const boltTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.25, 'rgba(255,255,255,1)'); g.addColorStop(.45, 'rgba(255,255,255,.6)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c); return t; })();
+const bolts = [0, 1].map(() => Array.from({ length: 60 }, () => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: boltTex, color: 0xffffff, transparent: true, depthWrite: false, toneMapped: false })); scene.add(s); return s; }));
+// köpük
+const FOAM_C = new THREE.Vector3(-.7, 0, .4);
+const foam = Array.from({ length: 140 }, (_, i) => {
+  const r = 1.2 * Math.sqrt(rnd()), a = rnd() * 6.28, h = 1.55 * Math.pow(Math.max(0, 1 - (r / 1.25) ** 2), .7);
+  const target = new THREE.Vector3(FOAM_C.x + Math.cos(a) * r, h * (.55 + .45 * rnd()), FOAM_C.z + Math.sin(a) * r * .8);
+  const m = new THREE.Mesh(new THREE.SphereGeometry(.14 + rnd() * .16, 20, 14), foamMat); m.castShadow = true; scene.add(m);
+  m.userData = { target, t0: 10.4 + i * .004 + rnd() * .12, src: rnd() < .7 ? 0 : 1, arc: .6 + rnd() * 1.4, ph: rnd() * 6, top: h > 1.0 && r < .6 };
+  return m;
+});
+const flash = document.getElementById('flash'), cap = document.getElementById('cap');
+
+// ---------- yardımcılar ----------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const P = (t, a, b) => clamp((t - a) / (b - a));
+const E = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const EO = x => 1 - Math.pow(1 - x, 3);
+const EB = x => { const c = 2.4, c3 = c + 1; return 1 + c3 * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const lerp = (a, b, k) => a + (b - a) * k;
+const bump = (t, a, b) => Math.sin(Math.PI * P(t, a, b));
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const noise = (t, f, s = 0) => Math.sin(t * f + s) * .5 + Math.sin(t * f * 2.3 + s * 1.7) * .3 + Math.sin(t * f * 5.1 + s * 3.1) * .2;
+function hop(t, starts, dur, h) { for (const s of starts) if (t >= s && t < s + dur) { const k = (t - s) / dur; return { y: 4 * h * k * (1 - k), sq: -.18 * Math.sin(k * Math.PI) }; }
+  for (const s of starts) if (t >= s + dur && t < s + dur + .15) return { y: 0, sq: .22 * Math.sin((t - s - dur) / .15 * Math.PI) }; return { y: 0, sq: 0 }; }
+
+// ---------- altyazılar ----------
+const CAPS = [
+  [0.0, 1.5, '<span class="y">DAY 1</span><br>ON EARTH 👽', 120],
+  [1.5, 2.35, 'MISSION:<br><span class="y">GET COFFEE</span> ☕', 104],
+  [2.35, 4.2, 'he thinks<br>it\'s alive 💀', 96],
+  [4.2, 5.75, 'how hard<br>can it be?', 100],
+  [6.55, 7.6, '...', 150],
+  [7.85, 10.35, 'PLAN B:<br><span class="p">ALIEN<br>TECHNOLOGY</span> 👽⚡', 100],
+  [11.6, 12.9, 'oh no.', 120],
+  [13.0, 14.55, '<span class="y">SUCCESS?!</span>', 116],
+  [14.6, 16.0, 'CAFFEINE:<br><span class="r">ACTIVATED</span> ⚡⚡', 104],
+  [16.0, 18.3, '<span class="r">9000%</span><br>SPEED', 110],
+  [19.0, 21.5, '<span class="y">DAY 2</span>', 140],
+];
+let lastCap = -1;
+function captions(t) {
+  const i = CAPS.findIndex(c => t >= c[0] && t < c[1]);
+  if (i !== lastCap) { lastCap = i; cap.innerHTML = i >= 0 ? CAPS[i][2] : ''; if (i >= 0) cap.style.fontSize = CAPS[i][3] + 'px'; }
+  if (i >= 0) { const k = EB(P(t, CAPS[i][0], CAPS[i][0] + .22)); cap.style.transform = `scale(${Math.max(0, k)}) rotate(${(1 - k) * -6}deg)`; cap.style.opacity = clamp(k * 3); }
+}
+
+// ---------- kamera ----------
+const cam = new THREE.PerspectiveCamera(44, W / H, .05, 100);
+const headW = new THREE.Vector3();
+function camCU(st) {
+  scene.updateMatrixWorld(); C.head.getWorldPosition(headW);
+  const a = st.ry - .2;
+  return { pos: headW.clone().add(V(Math.sin(a) * 2.7, .1, Math.cos(a) * 2.7)), look: headW.clone().add(V(.12, .08, 0)), fov: 40 };
+}
+const camWide = (z = 8.3, x = .4) => ({ pos: V(x, 1.7, z), look: V(x, 1.25, 0), fov: 44 });
+const camMed = (ox, oz, dy = 0) => ({ pos: V(ox + .35, 1.25 + dy, oz + 4.4), look: V(ox + .1, .95 + dy, oz), fov: 40 });
+const mix = (A, B, k) => ({ pos: A.pos.clone().lerp(B.pos, k), look: A.look.clone().lerp(B.look, k), fov: lerp(A.fov, B.fov, k) });
+
+// ---------- render ----------
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, cam));
+const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), .35, .4, .93); composer.addPass(bloom);
+composer.addPass(new OutputPass());
+const machineBase = K.machine.position.clone();
+
+window.render = function (t) {
+  // ===== Oko durumu =====
+  const st = { x: -.9, y: 0, z: .35, ry: .55, sx: 1, sy: 1, sz: 1, tilt: 0, nod: 0, armL: -.15, armR: .15, armLx: 0, armRx: 0,
+    ant: 0, antLean: 0, antVib: 0, lids: 0, lx: .65, ly: .05, eye: 1, mO: 0, smile: 1, glow: .8, puff: 0, jit: 0, scale: OS };
+  // nefes alma
+  st.sy += Math.sin(t * 3.2) * .015;
+  // göz kırpmalar
+  for (const b of [2.05, 3.95, 9.0, 13.6, 20.25]) if (t > b && t < b + .13) st.lids = 1;
+
+  // S1 — irkilme
+  if (t < 1.5) { const k = bump(t, .95, 1.6); st.eye = 1 + .28 * bump(t, .93, 1.7); st.mO = .65 * bump(t, .93, 1.5); st.ant = -.35 * bump(t, .93, 1.9);
+    st.y = .32 * bump(t, .95, 1.42); st.armR = .15 + 2.0 * k; st.armL = -.15 - 2.0 * k; st.lx = lerp(.65, .3, k); st.sy -= .15 * bump(t, .9, .98); }
+  // S2 — merak, el sallama, zıplama
+  if (t >= 1.5 && t < 4.2) {
+    st.tilt = .28 * bump(t, 1.5, 2.4); st.lx = .8;
+    const w = P(t, 2.35, 2.5) * (1 - P(t, 3.15, 3.3)); st.armR = lerp(.15, 2.4 + Math.sin((t - 2.35) * 15) * .45, w); st.mO = .32 * bump(t, 2.4, 2.75);
+    const h = hop(t, [3.42, 3.82], .34, .22); st.y = h.y; st.sy += h.sq; st.glow = .8 + 2.2 * bump(t, 3.35, 4.3); st.eye = 1 + .12 * bump(t, 3.3, 4.2);
+    st.ant = -.25 * bump(t, 3.35, 4.2); st.armL = -.15 - 1.2 * bump(t, 3.4, 4.2); st.armR = Math.max(st.armR, .15 + 1.2 * bump(t, 3.4, 4.2));
+  }
+  // S3 — düğme, öğütme, buhar
+  if (t >= 4.2 && t < 6.55) {
+    const wk = E(P(t, 4.2, 4.8)); st.x = lerp(-.9, -.22, wk); st.ry = lerp(.55, 1.15, wk);
+    if (t < 4.8) { st.y = Math.abs(Math.sin((t - 4.2) * 16)) * .07; st.tilt = Math.sin((t - 4.2) * 16) * .08; }
+    const push = bump(t, 4.75, 5.15); st.armLx = st.armRx = -1.55 * push; st.x += .06 * push;
+    if (t >= 5.0) { st.x = lerp(-.22, -.32, E(P(t, 5.0, 5.4))); st.ry = lerp(1.15, .75, E(P(t, 5.0, 5.4))); st.ly = .35; st.lx = .5; st.ant = -.15; st.tilt = .1; st.jit = .012 * P(t, 5.2, 5.8); }
+    if (t >= 5.8) { st.puff = E(P(t, 5.85, 6.4)); st.lids = .5; st.eye = 1.15; st.armR = .15 + .8 * P(t, 5.8, 5.9); st.armL = -.95 * P(t, 5.8, 5.9); }
+  }
+  // S3b — pofuduk ifşa
+  if (t >= 6.55 && t < 7.6) { st.x = -.32; st.ry = .35; st.puff = 1; st.scale = OS * 1.12; st.lids = .45 + (t > 7.12 && t < 7.32 ? .55 : 0); st.lx = 0; st.ly = 0; st.smile = 0; st.ant = .55; st.armL = -.5; st.armR = .5; }
+  // S4 — silkinme, plan B, şimşek
+  if (t >= 7.6 && t < 11.5) {
+    const sh = P(t, 7.6, 8.25); st.puff = 1 - E(sh); st.x = lerp(-.32, -.7, E(P(t, 7.9, 8.5)));
+    st.ry = .75 + Math.sin((t - 7.6) * 42) * .55 * (1 - sh) * (t < 8.25 ? 1 : 0); st.scale = OS * lerp(1.12, 1, sh);
+    if (t >= 8.25) { st.lids = .42; st.lx = .75; st.antLean = -.55 * E(P(t, 8.25, 8.6)); st.glow = .8 + 4 * E(P(t, 8.4, 8.8)); st.smile = 0; st.armL = -.6; st.armR = .6; }
+    if (t >= 8.7 && t < 10.3) { st.jit = .015; st.glow = 4 + Math.sin(t * 60) * 1.2; st.antVib = .06; }
+    if (t >= 9.95) { st.lids = 0; st.eye = 1.25; st.mO = .6; st.antLean = 0; st.ant = -.35; st.glow = .8; st.armL = -2.2 * bump(t, 9.95, 10.6); st.armR = 2.2 * bump(t, 9.95, 10.6); }
+    if (t >= 10.5) { st.y = -.7; }
+  }
+  // S5 — köpükten çıkış, yudum
+  if (t >= 11.5 && t < 14.6) {
+    st.x = -.7; st.ry = .35; st.lx = 0; st.ly = 0;
+    st.y = t < 12.45 ? -.7 : t < 13.0 ? lerp(-.7, -.3, EO(P(t, 12.45, 12.6))) : lerp(-.3, .72, EB(P(t, 13.0, 13.35)));
+    if (t >= 12.45 && t < 13.0) { st.glow = 2.5 * (Math.sin(t * 25) > 0 ? 1 : .3); st.ant = -.3; }
+    if (t >= 13.0) { st.armR = lerp(.15, 2.1, EB(P(t, 13.0, 13.3))); st.armRx = -.5; st.eye = 1.1; st.smile = 1; st.glow = 2; }
+    if (t >= 13.75) { const s = E(P(t, 13.75, 14.05)); st.armR = lerp(2.1, .55, s); st.armRx = lerp(-.5, -1.75, s); st.lids = .65 * s; st.ry = .35; st.tilt = -.12 * s; }
+    if (t >= 14.35) { st.lids = 0; st.eye = 1.3; }
+  }
+  // S6 — kafein
+  if (t >= 14.6 && t < 16.0) {
+    st.x = -.7; st.y = .72; st.ry = .45; st.eye = 1.32; st.mO = .72; st.smile = 0; st.glow = 4 + Math.sin(t * 50) * 1.5; st.ant = -.45; st.antVib = .12; st.jit = .025; st.puff = .35;
+    st.lx = (hash(Math.floor(t * 20)) - .5) * .5; st.ly = (hash(Math.floor(t * 20) + 7) - .5) * .4; st.armR = .55; st.armRx = -1.75 * (1 - P(t, 14.6, 14.75));
+    if (t > 15.75) { st.x = lerp(-.7, 3.5, EO(P(t, 15.75, 16.0))); st.ry = Math.PI / 2; st.sx = 1.35; st.sy = .8; }
+  }
+  // S6b — koşuşturma
+  if (t >= 16.0 && t < 18.0) {
+    const keys = [[16.0, -2.4, 1.0], [16.45, 2.6, 1.1], [16.9, -1.8, 1.25], [17.35, 2.4, 1.1], [17.8, .3, 1.0]];
+    let i = 0; while (i < keys.length - 2 && t >= keys[i + 1][0]) i++;
+    const [ta, xa, za] = keys[i], [tb, xb, zb] = keys[i + 1], k = E(P(t, ta, tb));
+    st.x = lerp(xa, xb, k); st.z = lerp(za, zb, k); st.ry = xb > xa ? Math.PI / 2 : -Math.PI / 2; const sp = Math.sin(k * Math.PI);
+    st.sx = 1 + .35 * sp; st.sy = 1 - .2 * sp; st.y = Math.abs(Math.sin(t * 22)) * .1; st.eye = 1.3; st.mO = .6; st.smile = 0; st.glow = 4; st.ant = .6 * sp; st.puff = .35; st.lx = 0;
+    st.armL = -1.4; st.armR = 1.4;
+  }
+  // S6c — kameraya yapışma
+  if (t >= 18.0 && t < 19.0) {
+    const k = P(t, 18.0, 18.32), kk = k * k;
+    st.x = lerp(.3, .5, kk); st.z = lerp(1.0, 6.55, kk); st.y = lerp(.0, .62, kk) - .3 * E(P(t, 18.45, 19.0)); st.ry = lerp(-Math.PI / 2, 0, EO(k));
+    st.eye = 1.3; st.mO = .6; st.smile = 0; st.armL = -2.4; st.armR = 2.4; st.ant = -.4; st.puff = .35; st.lx = 0; st.ly = 0;
+    if (t >= 18.32) { const s = EB(P(t, 18.32, 18.45)); st.sx = lerp(1, 1.28, s); st.sy = lerp(1, .9, s); st.sz = lerp(1, .42, s); st.lids = .35; st.mO = .45; st.eye = 1.05; st.ant = .7; st.armL = -2.0; st.armR = 2.0; }
+  }
+  // S7 — DAY 2 (açılışla aynı kadraj → döngü)
+  if (t >= 19.0) { st.ry = .55; st.lx = .65; st.ly = .05; const tw = Math.floor(t * 12) % 7 === 0 ? .35 : 0; st.tw = tw; st.ant = Math.sin(t * 30) * .04; }
+
+  // ===== Oko'yu uygula =====
+  const jx = st.jit ? (hash(t * 997) - .5) * st.jit * 2 : 0, jy = st.jit ? (hash(t * 991 + 3) - .5) * st.jit * 2 : 0;
+  C.root.position.set(st.x + jx, st.y + jy, st.z); C.root.rotation.set(0, st.ry, 0);
+  C.root.scale.set(st.scale * st.sx, st.scale * st.sy, st.scale * st.sz);
+  C.head.rotation.set(st.nod - .06, 0, st.tilt);
+  C.arms[0].rotation.set(st.armLx, 0, st.armL); C.arms[1].rotation.set(st.armRx, 0, st.armR);
+  C.antennae.forEach((a, i) => { const s = i ? 1 : -1; a.rotation.set(0, 0, -s * st.ant + st.antLean + Math.sin(t * 2.2 + i) * .04 + (st.antVib ? (hash(t * 500 + i) - .5) * st.antVib * 4 : 0)); });
+  C.lids(st.lids); C.look(st.lx, st.ly); C.eyeScale(st.eye); C.mouth(st.mO, st.smile); C.glow(st.glow); C.puff(st.puff);
+  if (st.tw) C.eyes[0].userData.lid.rotation.x = -Math.PI / 2 - .25 + st.tw * (Math.PI + .25);
+  handCup.visible = t >= 13.0 && t < 13.8; sipCup.visible = t >= 13.8 && t < 14.6; hat.visible = t >= 13.0 && t < 19.0;
+
+  // ===== makine =====
+  let mshake = 0;
+  if (t >= 5.0 && t < 5.85) mshake = .015 + .02 * P(t, 5.0, 5.8);
+  if (t >= 8.7 && t < 10.45) mshake = .01 + .05 * P(t, 9.2, 10.4);
+  if (t >= 10.4 && t < 10.8) mshake = .06 * (1 - P(t, 10.4, 10.8));
+  K.machine.position.set(machineBase.x + (hash(t * 777) - .5) * mshake * 2, machineBase.y + Math.abs(hash(t * 733) - .5) * mshake, machineBase.z);
+  K.machine.rotation.z = (hash(t * 701) - .5) * mshake * 1.5;
+  K.button.position.x = -.08 + .06 * bump(t, 4.85, 5.2);
+  K.needle.rotation.z = t < 5 ? .6 : t < 5.85 ? lerp(.6, -1.8, P(t, 5, 5.8)) : t < 8.7 ? lerp(-1.8, .6, P(t, 5.85, 6.5)) : t < 10.45 ? t * 25 : t < 19 ? -2.4 : .6;
+  let ds = 'ready';
+  if ((t > .9 && t < 1.15) || (t > 1.25 && t < 1.4)) ds = 'beep';
+  if (t > 3.3 && t < 4.4) ds = 'happy';
+  if (t >= 5.0 && t < 5.85) ds = 'grind';
+  if (t >= 8.7 && t < 10.45) ds = Math.floor(t * 9) % 2 ? 'err1' : 'err2';
+  if (t >= 10.45 && t < 19) ds = Math.floor(t * 3) % 2 ? 'err2' : 'off';
+  setDisplay(K, ds, t);
+  K.cup.visible = t < 10.4 || t >= 19;
+
+  // ===== buhar =====
+  scene.updateMatrixWorld();
+  const noz = K.nozzle.clone(); K.machine.localToWorld(noz);
+  steam.forEach((s, i) => { const u = s.userData; let op = 0;
+    // öğütme sırasında üstten minik buharlar
+    if (t >= 5.0 && t < 5.85 && i < 16) { const age = ((t - 5.0) * 1.2 + u.a) % 1; s.position.set(machineBase.x - .6 + u.b * 1.2, 3.5 + age * 1.2, machineBase.z + u.c * .5); s.scale.setScalar(.3 + age * .6); op = .55 * Math.sin(age * Math.PI); }
+    // patlama
+    const b0 = 5.82 + u.a * .25;
+    if (t >= b0 && t < 7.6) { const age = t - b0; const dir = V(-.9 + u.b * .5, -.25 + u.c * .5, -.55 + u.d * .4).normalize();
+      const dist = 1.6 * (1 - Math.exp(-age * 5)); s.position.copy(noz).addScaledVector(dir, dist); s.position.y += age * .25;
+      s.scale.setScalar(.35 + Math.min(1.6, age * 3.2) * (.7 + u.d * .5)); op = Math.min(1, age * 12) * (1 - P(t, 6.2 + u.b * .3, 7.4)) * .95; }
+    s.material.opacity = op; s.visible = op > .01; });
+
+  // ===== şimşek =====
+  const zapOn = t >= 8.7 && t < 10.35;
+  zapLight.intensity = zapOn ? 1.2 + 1.5 * hash(Math.floor(t * 30)) : 0;
+  const tgt = V(0, 2.6, .85); K.machine.localToWorld(tgt); zapLight.position.copy(tgt).add(V(-.5, 0, .5));
+  bolts.forEach((bolt, bi) => {
+    const a = C.antennae[bi].userData.bulb.getWorldPosition(new THREE.Vector3());
+    const f = Math.floor(t * 30) + bi * 100;
+    bolt.forEach((s, j) => { s.visible = zapOn && hash(f * 7 + j) > .08; if (!s.visible) return;
+      const k = j / (bolt.length - 1); const p = a.clone().lerp(tgt, k);
+      const amp = Math.sin(k * Math.PI) * .5; p.x += (hash(f * 13 + j) - .5) * amp; p.y += (hash(f * 17 + j) - .5) * amp; p.z += (hash(f * 19 + j) - .5) * amp * .5;
+      s.position.copy(p); s.scale.setScalar(.22 + hash(f + j) * .22); s.material.color.setHex(j % 2 ? 0x9b5cff : 0x34e0ff); s.scale.multiplyScalar(.7); });
+  });
+
+  // ===== köpük =====
+  const spoutW = K.spout.clone(); K.machine.localToWorld(spoutW);
+  foam.forEach(m => { const u = m.userData; m.visible = t >= u.t0 && t < 14.6; if (!m.visible) return;
+    const k = P(t, u.t0, u.t0 + .42), src = u.src ? spoutW : noz;
+    const p = src.clone().lerp(u.target, k); p.y += Math.sin(k * Math.PI) * u.arc;
+    // Oko çıkınca tepe köpükleri saçılır
+    if (u.top && t >= 13.0) { const e = EO(P(t, 13.0, 13.4)); const d = V(u.target.x - FOAM_C.x, 0, u.target.z - FOAM_C.z).normalize(); p.addScaledVector(d, e * .9); p.y = lerp(p.y, .25, e); }
+    const wob = 1 + Math.sin(t * 6 + u.ph) * .03 * P(t, u.t0 + .4, u.t0 + .6);
+    m.position.copy(p); m.scale.setScalar(Math.min(1, k * 2.5) * wob); });
+
+  // ===== kamera =====
+  let shot;
+  if (t < .95) shot = camCU(st);
+  else if (t < 1.5) shot = mix(camCU({ ry: .55 }), camWide(8.3, .4), EO(P(t, .95, 1.42)));
+  else if (t < 6.55) shot = camWide(lerp(8.3, 7.7, P(t, 1.5, 6.55)), lerp(.4, .3, P(t, 1.5, 6.55)));
+  else if (t < 7.6) shot = camMed(-.32, .35);
+  else if (t < 11.5) shot = camWide(lerp(8.2, 7.8, P(t, 7.6, 11.5)), .3);
+  else if (t < 14.6) shot = camMed(-.7, .4, lerp(0, .55, E(P(t, 12.9, 13.3))));
+  else if (t < 16.0) shot = camCU(st);
+  else if (t < 19.0) shot = camWide(8.6, .5);
+  else shot = camCU(st);
+  if (t < .95 || t >= 19) { const cu = camCU({ ry: .55 }); shot = cu; }
+  let shake = 0;
+  if (t > .93 && t < 1.1) shake = .03; if (t > 5.0 && t < 5.85) shake = .012; if (t > 5.82 && t < 6.1) shake = .05;
+  if (t > 9.3 && t < 10.4) shake = .02 + .04 * P(t, 9.3, 10.4); if (t > 10.4 && t < 11.0) shake = .14 * (1 - P(t, 10.4, 11.0));
+  if (t > 14.6 && t < 15.9) shake = .02; if (t > 18.32 && t < 18.5) shake = .06;
+  const sx = noise(t, 37, 1) * shake, sy = noise(t, 41, 2) * shake;
+  cam.position.copy(shot.pos).add(V(sx, sy, 0)); cam.fov = shot.fov; cam.updateProjectionMatrix(); cam.lookAt(shot.look.clone().add(V(sx * .5, sy * .5, 0)));
+
+  // ===== efektler + altyazı =====
+  flash.style.opacity = Math.max(.9 * (1 - P(t, 10.4, 10.65)) * (t >= 10.4 ? 1 : 0), .6 * (1 - P(t, 5.82, 6.0)) * (t >= 5.82 ? 1 : 0), .5 * (t >= 18.32 ? 1 - P(t, 18.32, 18.45) : 0));
+  bloom.strength = .35 + (zapOn ? .15 : 0) + (t >= 14.6 && t < 16 ? .25 : 0);
+  captions(t);
+  composer.render();
+};
+window.DUR = DUR;
+window.render(0);
+window.ready = true;
+</script></body></html>
